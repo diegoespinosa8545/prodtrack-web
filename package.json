@@ -1,6 +1,6 @@
 {
   "name": "prodtrack",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Pro(D)Track · prototipo web del monitor de producción hora por hora",
   "main": "server.js",
   "scripts": {

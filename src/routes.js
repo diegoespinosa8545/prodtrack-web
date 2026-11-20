@@ -2,6 +2,18 @@
 const express = require('express');
 const { pool } = require('./db');
 const T = require('./turnos');
+const C = require('./catalogos');
+
+// Mensaje específico para las restricciones con nombre conocido (PostgreSQL las nombra tabla_columna_key/check)
+const MENSAJE_RESTRICCION = {
+  maquina_codigo_key: 'Ya existe una máquina con ese código',
+  modelo_numeroparte_key: 'Ya existe un modelo con ese número de parte',
+  categoriaparo_nombre_key: 'Ya existe una categoría de paro con ese nombre',
+  usuario_numeroempleado_key: 'Ya existe un usuario con ese número de empleado',
+  modelo_uphestandar_check: 'El UPH estándar debe ser mayor que 0',
+  usuario_rol_check: 'El rol debe ser operador, técnico o supervisor',
+  turno_id_maquina_fecha_id_tipoturno_key: 'Esa máquina ya tiene ese turno abierto en esa fecha',
+};
 
 const router = express.Router();
 const h = (fn) => (req, res, next) => fn(req, res).catch(next);
@@ -53,10 +65,28 @@ router.patch('/paros/:id/terminar', h(async (req, res) => {
 
 router.get('/resumen', h(async (req, res) => res.json(await T.resumen())));
 
+// ---------- Administración de catálogos (segundo avance) ----------
+// :cat = maquinas | modelos | categorias | usuarios
+router.get('/admin/:cat', h(async (req, res) => res.json(await C.listar(req.params.cat))));
+router.post('/admin/:cat', h(async (req, res) => {
+  res.status(201).json({ id: await C.crear(req.params.cat, req.body) });
+}));
+router.put('/admin/:cat/:id', h(async (req, res) => {
+  await C.actualizar(req.params.cat, req.params.id, req.body);
+  res.json({ ok: true });
+}));
+router.patch('/admin/:cat/:id/activo', h(async (req, res) => {
+  await C.cambiarActivo(req.params.cat, req.params.id, req.body.activo);
+  res.json({ ok: true });
+}));
+
 // ---------- Errores ----------
 // Las restricciones de la base (CHECK, UNIQUE, FK) también se traducen a mensajes legibles
 router.use((err, req, res, next) => {
   if (err instanceof T.ErrorNegocio) return res.status(err.status).json({ error: err.message });
+  if (MENSAJE_RESTRICCION[err.constraint]) {
+    return res.status(400).json({ error: MENSAJE_RESTRICCION[err.constraint], detalle: err.constraint });
+  }
   const porCodigo = {
     23505: 'Ya existe un registro con esos datos (por ejemplo, ese turno ya se abrió en esa fecha)',
     23503: 'Uno de los datos hace referencia a un registro que no existe',

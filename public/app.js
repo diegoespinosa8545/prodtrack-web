@@ -6,7 +6,8 @@ const estado = {
   usuario: null,     // usuario elegido en la pantalla de acceso
   catalogos: null,   // máquinas, modelos, tipos de turno y categorías de paro
   activos: [],       // turnos activos (lista del sidebar)
-  vista: 'tablero',  // tablero | historial | detalle
+  vista: 'tablero',  // tablero | historial | detalle | catalogos
+  catalogo: 'maquinas', // pestaña abierta en Catálogos
   turnoSel: null,    // turno mostrado en el tablero
   detalleId: null,   // turno abierto desde el historial
   detalle: null,     // última respuesta de /turnos/:id
@@ -23,11 +24,12 @@ const fechaCorta = (f) => new Date(f + 'T12:00').toLocaleDateString('es-MX', { w
 const icono = (nombre, extra = '') => `<span class="material-symbols-outlined ${extra}">${nombre}</span>`;
 
 const ROL = { operador: 'Operador', tecnico: 'Técnico', supervisor: 'Supervisor' };
-const TITULO = { tablero: 'Tablero', historial: 'Historial', detalle: 'Historial' };
+const TITULO = { tablero: 'Tablero', historial: 'Historial', detalle: 'Historial', catalogos: 'Catálogos' };
 const puede = {
   capturar: () => ['operador', 'tecnico'].includes(estado.usuario.rol),
   verHistorial: () => ['tecnico', 'supervisor'].includes(estado.usuario.rol),
   operarTurno: () => estado.usuario.rol === 'tecnico',
+  administrar: () => estado.usuario.rol === 'supervisor',
 };
 const colorOEE = (x) => (x === null || x === undefined ? 'secondary' : x >= 0.85 ? 'success' : x >= 0.65 ? 'warning' : 'danger');
 
@@ -70,11 +72,14 @@ function abrirModal(titulo, cuerpo, enviar, textoBoton = 'ACEPTAR') {
   $('#modalTitulo').textContent = titulo;
   $('#modalCuerpo').innerHTML = cuerpo + '<div class="alert alert-danger rounded-4 d-none mt-3 mb-0" id="modalError"></div>';
   $('#modalAceptarTexto').textContent = textoBoton;
+  $('#modalForm').classList.remove('was-validated');
   alEnviar = enviar;
   modal.show();
 }
 $('#modalForm').addEventListener('submit', async (e) => {
   e.preventDefault();
+  // Validación del navegador (required, min, max, maxlength, pattern) con los estilos de Bootstrap
+  if (!e.target.checkValidity()) { e.target.classList.add('was-validated'); return; }
   const datos = Object.fromEntries(new FormData(e.target).entries());
   $('#modalAceptar').disabled = true;
   try {
@@ -194,6 +199,7 @@ function dibujarSidebar() {
         <div class="card-body py-2 px-3 d-flex flex-column gap-1">
           ${modulo('tablero', 'grid_view', 'Tablero hora × hora')}
           ${puede.verHistorial() ? modulo('historial', 'history', 'Historial y OEE') : ''}
+          ${puede.administrar() ? modulo('catalogos', 'inventory_2', 'Catálogos') : ''}
         </div>
       </div>
 
@@ -212,6 +218,7 @@ function dibujarSidebar() {
 // ==================================================
 function irA(vista) {
   if (vista !== 'tablero' && !puede.verHistorial()) vista = 'tablero'; // el operador solo usa el tablero
+  if (vista === 'catalogos' && !puede.administrar()) vista = 'historial'; // solo el supervisor administra
   estado.vista = vista;
   clearInterval(estado.temporizador);
   bootstrap.Offcanvas.getInstance('#menuMovil')?.hide();
@@ -219,6 +226,8 @@ function irA(vista) {
   if (vista === 'tablero') {
     vistaTablero();
     estado.temporizador = setInterval(vistaTablero, 30000); // refresco automático
+  } else if (vista === 'catalogos') {
+    vistaCatalogos();
   } else {
     vistaHistorial();
   }
@@ -227,6 +236,7 @@ function irA(vista) {
 function refrescar() {
   if (estado.vista === 'tablero') return vistaTablero();
   if (estado.vista === 'detalle') return cargarActivos().then(() => dibujarDetalle(estado.detalleId, true));
+  if (estado.vista === 'catalogos') return vistaCatalogos();
   return vistaHistorial();
 }
 
@@ -254,6 +264,10 @@ document.addEventListener('click', async (e) => {
       dibujarSidebar(); dibujarDetalle(estado.detalleId, true); $('#contenido').scrollTop = 0;
       break;
     case 'volver': irA('historial'); break;
+    case 'cat-tab': estado.catalogo = el.dataset.cat; vistaCatalogos(); break;
+    case 'cat-nuevo': formCatalogo(estado.catalogo, null); break;
+    case 'cat-editar': formCatalogo(estado.catalogo, estado.filasCatalogo.find((x) => x.id == el.dataset.id)); break;
+    case 'cat-activo': cambiarActivo(estado.catalogo, el.dataset.id, el.dataset.activar === '1'); break;
   }
 });
 
@@ -583,6 +597,146 @@ async function vistaHistorial() {
         </div>
       </div>
     </div>`;
+}
+
+// ==================================================
+//  CATÁLOGOS (segundo avance · solo supervisor)
+//  Alta, edición y baja lógica de máquinas, modelos, categorías de paro y usuarios
+// ==================================================
+// Cada catálogo: cómo se llama su llave, columnas de la tabla y campos del formulario.
+// Los atributos de cada <input> (required, maxlength, min, max, pattern) son la validación del navegador;
+// el servidor y la base vuelven a validar.
+const CAT = {
+  maquinas: {
+    titulo: 'Máquinas', singular: 'máquina', icono: 'precision_manufacturing', id: 'id_maquina',
+    columnas: [['codigo', 'Código'], ['nombre', 'Nombre'], ['area', 'Área']],
+    campos: [
+      { n: 'Codigo', k: 'codigo', et: 'Código', attr: 'required maxlength="20" pattern="[A-Za-z0-9\\-]+"', ayuda: 'Letras, números y guion. Ej. INY-03' },
+      { n: 'Nombre', k: 'nombre', et: 'Nombre', attr: 'required maxlength="100"' },
+      { n: 'Area', k: 'area', et: 'Área', attr: 'maxlength="60"', ayuda: 'Opcional. Ej. Moldeo, Ensamble' },
+    ],
+  },
+  modelos: {
+    titulo: 'Modelos', singular: 'modelo', icono: 'category', id: 'id_modelo',
+    columnas: [['numeroparte', 'Número de parte'], ['nombre', 'Nombre'], ['uphestandar', 'UPH estándar']],
+    campos: [
+      { n: 'NumeroParte', k: 'numeroparte', et: 'Número de parte', attr: 'required maxlength="40"' },
+      { n: 'Nombre', k: 'nombre', et: 'Nombre', attr: 'required maxlength="100"' },
+      { n: 'UphEstandar', k: 'uphestandar', et: 'UPH estándar', tipo: 'number', attr: 'required min="1" max="5000" step="1"',
+        ayuda: 'Piezas por hora. Ya incluye el factor 0.85 de máquinas semiautomatizadas. Solo afecta a turnos nuevos.' },
+    ],
+  },
+  categorias: {
+    titulo: 'Categorías de paro', singular: 'categoría', icono: 'pause_circle', id: 'id_categoriaparo',
+    columnas: [['nombre', 'Nombre'], ['planeado', 'Tipo']],
+    campos: [
+      { n: 'Nombre', k: 'nombre', et: 'Nombre', attr: 'required maxlength="60"' },
+      { n: 'Planeado', k: 'planeado', et: 'Paro planeado (comida, junta…): descuenta la meta y no penaliza la Disponibilidad', tipo: 'checkbox' },
+    ],
+  },
+  usuarios: {
+    titulo: 'Usuarios', singular: 'usuario', icono: 'group', id: 'id_usuario',
+    columnas: [['numeroempleado', 'No. empleado'], ['nombre', 'Nombre'], ['rol', 'Rol']],
+    campos: [
+      { n: 'NumeroEmpleado', k: 'numeroempleado', et: 'Número de empleado', attr: 'required maxlength="20" pattern="[A-Za-z]{2}-[0-9]{3,6}"', ayuda: 'Formato XX-0000. Ej. OP-1003' },
+      { n: 'Nombre', k: 'nombre', et: 'Nombre completo', attr: 'required maxlength="100" minlength="3"' },
+      { n: 'Rol', k: 'rol', et: 'Rol', tipo: 'select', opciones: Object.entries(ROL) },
+    ],
+  },
+};
+
+// Cómo se ve cada valor en la tabla
+function celda(cat, k, v) {
+  if (cat === 'categorias' && k === 'planeado') {
+    return v ? '<span class="badge rounded-pill text-bg-info">Planeado</span>' : '<span class="badge rounded-pill text-bg-danger">No planeado</span>';
+  }
+  if (k === 'rol') return `<span class="badge rounded-pill text-bg-secondary">${ROL[v]}</span>`;
+  if (k === 'uphestandar') return `<span class="fw-bold">${v}</span> <span class="text-secondary small">pzs/h</span>`;
+  return esc(v ?? '—');
+}
+
+async function vistaCatalogos() {
+  const cat = estado.catalogo, def = CAT[cat];
+  const [filas] = await Promise.all([api('/admin/' + cat), cargarActivos()]); // cargarActivos redibuja el sidebar
+  estado.filasCatalogo = filas.map((x) => ({ ...x, id: x[def.id] }));
+  const activos = filas.filter((x) => x.activo).length;
+
+  const pestanas = Object.entries(CAT).map(([k, d]) => `
+    <button type="button" class="btn btn-pill btn-sm ${k === cat ? 'btn-aceptar' : 'btn-contorno c-azul'}" data-accion="cat-tab" data-cat="${k}">
+      ${icono(d.icono)} ${d.titulo}</button>`).join('');
+
+  const cuerpo = estado.filasCatalogo.map((x) => `
+    <tr class="${x.activo ? '' : 'fila-inactiva'}">
+      ${def.columnas.map(([k], i) => i === 0
+        ? `<th scope="row">${cat === 'maquinas' ? `<span class="etiqueta-maquina" style="${colorMaquina(x.id)}">${esc(x[k])}</span>` : celda(cat, k, x[k])}</th>`
+        : `<td>${celda(cat, k, x[k])}</td>`).join('')}
+      <td>${x.activo ? '<span class="badge rounded-pill text-bg-success">Activo</span>' : '<span class="badge rounded-pill text-bg-secondary">Inactivo</span>'}</td>
+      <td class="text-end text-nowrap">
+        <button class="btn-icono" title="Editar" data-accion="cat-editar" data-id="${x.id}">${icono('edit')}</button>
+        ${x.activo
+          ? `<button class="btn btn-pill btn-contorno c-rojo btn-sm" data-accion="cat-activo" data-id="${x.id}" data-activar="0">Desactivar</button>`
+          : `<button class="btn btn-pill btn-contorno c-verde btn-sm" data-accion="cat-activo" data-id="${x.id}" data-activar="1">Reactivar</button>`}
+      </td>
+    </tr>`).join('') || `<tr><td colspan="9" class="text-center text-secondary">Sin registros</td></tr>`;
+
+  $('#contenido').innerHTML = `
+    <div class="d-flex flex-wrap gap-2 mb-3">${pestanas}</div>
+    <div class="card card-pt shadow-sm">
+      <div class="card-header encabezado-pildora d-flex justify-content-between align-items-center">
+        <span>${def.titulo} · ${activos} activos de ${filas.length}</span>
+      </div>
+      <div class="card-body pt-2 px-3 px-md-4">
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-1">
+          <p class="small text-secondary mb-0">Desactivar no borra: el registro deja de aparecer en los formularios, pero el historial lo conserva.</p>
+          <button class="btn btn-pill btn-contorno c-verde btn-sm" data-accion="cat-nuevo">${icono('add_circle')} Nuevo ${def.singular}</button>
+        </div>
+        <div class="table-responsive">
+          <table class="table tabla-pt">
+            <thead><tr>${def.columnas.map(([, t]) => `<th>${t}</th>`).join('')}<th>Estado</th><th></th></tr></thead>
+            <tbody>${cuerpo}</tbody>
+          </table>
+        </div>
+      </div>
+    </div>`;
+}
+
+function formCatalogo(cat, fila) {
+  const def = CAT[cat];
+  const campo = (c) => {
+    const v = fila ? fila[c.k] : '';
+    const ayuda = c.ayuda ? `<div class="form-text">${c.ayuda}</div>` : '';
+    if (c.tipo === 'checkbox') {
+      return `<div class="form-check form-switch mb-2">
+        <input class="form-check-input" type="checkbox" role="switch" name="${c.n}" id="f_${c.n}" ${v ? 'checked' : ''}>
+        <label class="form-check-label" for="f_${c.n}">${c.et}</label></div>`;
+    }
+    if (c.tipo === 'select') {
+      return `<div class="mb-2"><label class="form-label">${c.et}</label>
+        <select name="${c.n}" class="form-select" required>${c.opciones.map(([val, txt]) =>
+          `<option value="${val}" ${val === v ? 'selected' : ''}>${txt}</option>`).join('')}</select>${ayuda}</div>`;
+    }
+    return `<div class="mb-2"><label class="form-label">${c.et}</label>
+      <input type="${c.tipo || 'text'}" name="${c.n}" class="form-control" value="${esc(v ?? '')}" ${c.attr || ''}>
+      <div class="invalid-feedback">Revisa este campo${c.ayuda ? ': ' + c.ayuda.split('.')[0].toLowerCase() : ''}.</div>${ayuda}</div>`;
+  };
+  abrirModal(`${fila ? 'Editar' : 'Nuevo'} ${def.singular}`, def.campos.map(campo).join(''), async (f) => {
+    // Los checkbox sin marcar no viajan en el formulario: se mandan como false
+    def.campos.filter((c) => c.tipo === 'checkbox').forEach((c) => { f[c.n] = f[c.n] === 'on'; });
+    if (fila) await api(`/admin/${cat}/${fila.id}`, { method: 'PUT', body: f });
+    else await api('/admin/' + cat, { method: 'POST', body: f });
+    aviso(`${def.singular[0].toUpperCase() + def.singular.slice(1)} ${fila ? 'actualizado(a)' : 'agregado(a)'}`);
+    estado.catalogos = await api('/catalogos'); // los formularios del tablero usan la lista actualizada
+    vistaCatalogos();
+  }, fila ? 'GUARDAR' : 'AGREGAR');
+}
+
+async function cambiarActivo(cat, id, activar) {
+  try {
+    await api(`/admin/${cat}/${id}/activo`, { method: 'PATCH', body: { activo: activar } });
+    aviso(activar ? 'Registro reactivado' : 'Registro desactivado', activar ? 'success' : 'secondary');
+    estado.catalogos = await api('/catalogos');
+    vistaCatalogos();
+  } catch (err) { aviso(err.message, 'danger'); }
 }
 
 // ---------- Arranque ----------

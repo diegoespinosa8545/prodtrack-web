@@ -388,6 +388,8 @@ body {
     .tabla-pt tbody tr.fila-verde { background: var(--pt-fila-verde); }
     .tabla-pt tbody tr.fila-amarilla { background: var(--pt-fila-amarilla); }
     .tabla-pt tbody tr.fila-roja { background: var(--pt-fila-roja); }
+    /* Catálogos: registro desactivado (baja lógica) */
+    .tabla-pt tbody tr.fila-inactiva > * { opacity: .55; }
 
     .tabla-pt tbody tr.clicable { cursor: pointer; }
 

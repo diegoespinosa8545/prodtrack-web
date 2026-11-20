@@ -13,6 +13,7 @@ scripts/init-db.js   crea las tablas, carga el seed y genera 7 turnos de ejemplo
 src/db.js            conexión (pool) y transacciones
 src/oee.js           alertas por hora y cálculo de Disponibilidad, Rendimiento, Calidad y OEE
 src/turnos.js        reglas de negocio: abrir turno, capturar hora, paros, cambio de modelo, cierre
+src/catalogos.js     alta, edición y baja lógica de máquinas, modelos, categorías de paro y usuarios
 src/routes.js        endpoints /api
 public/              index.html, app.js, styles.css (estilos organizados por secciones y variables)
 server.js            arranque del servidor
@@ -40,12 +41,16 @@ server.js            arranque del servidor
 | PATCH | /api/paros/:id/terminar | Termina un paro en curso |
 | POST | /api/turnos/:id/cerrar | Cierra el turno y congela los indicadores |
 | GET | /api/resumen | OEE promedio por máquina y Pareto de paros |
+| GET | /api/admin/:cat | Catálogo completo, activos e inactivos (`maquinas`, `modelos`, `categorias`, `usuarios`) |
+| POST | /api/admin/:cat | Alta de un registro |
+| PUT | /api/admin/:cat/:id | Edición |
+| PATCH | /api/admin/:cat/:id/activo | Baja lógica o reactivación (`{"activo": false}`) |
 
 ## Reglas implementadas
 
 - Una máquina solo puede tener un turno activo, y (Máquina, Fecha, Tipo de turno) es único.
 - Meta de cada hora = UPH estándar × minutos / 60 (la última hora de T1 dura 30 min, así que su meta es la mitad). El UPH estándar ya incluye el factor de 0.85 de las máquinas semiautomatizadas.
-- Permisos por rol (aplicados en la interfaz): el operador solo ve el tablero y captura horas; el técnico además abre, opera y cierra turnos y ve el historial; el supervisor solo consulta tablero e historial.
+- Permisos por rol (aplicados en la interfaz): el operador solo ve el tablero y captura horas; el técnico además abre, opera y cierra turnos y ve el historial; el supervisor consulta tablero e historial y administra los catálogos.
 - Alerta por hora: verde ≥ 100 % de la meta, amarilla 85–99 %, roja < 85 %.
 - Motivo obligatorio cuando la hora no cumple la meta (validado en la API y con un CHECK en la base).
 - Auditoría: quién capturó y quién editó cada hora.
@@ -54,6 +59,15 @@ server.js            arranque del servidor
 - Al cerrar el turno, los paros que sigan en curso se terminan a la hora del cierre (cada turno responde solo por su tiempo).
 - OEE = Disponibilidad × Rendimiento × Calidad; Rendimiento usa minutos ideales (piezas × 60 / UPH estándar).
 
+- Catálogos (segundo avance): nada se borra con DELETE, desactivar pone `Activo = FALSE` para que el historial conserve sus referencias. No se puede desactivar una máquina con turno activo, un usuario asignado a un turno activo, ni el último supervisor activo. Los códigos se guardan en mayúsculas y los duplicados se rechazan con un mensaje claro (UNIQUE de la base).
+
+## Avances
+
+| Avance | Qué se agregó |
+|---|---|
+| 1º | Ciclo completo del turno: abrir, capturar horas con alertas, paros, cierre con OEE, historial y Pareto. Despliegue en Render + Neon. |
+| 2º | Módulo **Catálogos** del supervisor: formularios con validación (navegador, API y base de datos) y baja lógica. |
+
 ## Fuera de alcance del prototipo
 
-Contraseñas (el acceso es por selector de usuario), administración de catálogos, exportar reportes y la app móvil.
+Contraseñas (el acceso es por selector de usuario), exportar reportes y la app móvil.
