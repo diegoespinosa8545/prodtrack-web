@@ -4,6 +4,11 @@ Monitor de producción hora por hora: tablero por turno con alertas, registro de
 
 **Stack:** PostgreSQL · Node.js + Express (API REST) · HTML + JavaScript + Bootstrap 5 + Material Symbols (frontend servido por Express).
 
+**Integrantes del equipo:** 
+Diego Antonio Espinosa Salinas         224785459
+Brayan Jaziel Navarro Ayala            220925949
+Ian Ángel Velasco Gutiérrez            221749281
+
 ## Estructura
 
 ```
@@ -23,13 +28,9 @@ public/              index.html, app.js, styles.css (estilos organizados por sec
 server.js            arranque del servidor
 ```
 
-## Correr en tu PC
+## Deploy
 
-1. Copia `.env.example` como `.env` y pega tu `DATABASE_URL` (Neon o tu PostgreSQL local).
-2. `npm install`
-3. `npm run db:init`  ← **borra y recrea** las tablas con datos de ejemplo
-   (o `npm run db:actualizar` para actualizar una base que ya tiene datos, sin borrar nada)
-4. `npm start` y abre http://localhost:3000
+[Pro(D)track](https://prodtrack-web.onrender.com/)
 
 ### Usuarios de demostración
 
@@ -43,36 +44,6 @@ La pantalla de acceso tiene botones de **acceso rápido** (Operador, Técnico, S
 | TE-2001 | Jorge Ramírez | Técnico |
 | TE-2002 | Ana Torres | Técnico |
 | SU-3001 | Patricia Gómez | Supervisor |
-
-Variable opcional en Render: `SESSION_SECRET` (texto largo al azar para firmar las sesiones; si no existe, se deriva de `DATABASE_URL`).
-
-## Endpoints
-
-Todas las rutas, salvo `/api/login`, piden sesión. La columna **Rol** indica quién puede usarla (vacío = cualquier usuario con sesión).
-
-| Método | Ruta | Rol | Qué hace |
-|---|---|---|---|
-| POST | /api/login | — | Inicia sesión con número de empleado y contraseña |
-| POST | /api/logout | | Cierra la sesión |
-| GET | /api/sesion | | Usuario de la sesión actual |
-| POST | /api/sesion/password | | Cambia la contraseña propia |
-| GET | /api/usuarios | | Usuarios activos |
-| GET | /api/catalogos | | Máquinas, modelos, tipos de turno, categorías de paro |
-| GET | /api/turnos?estado=activo\|cerrado | | Lista de turnos (el operador solo recibe los activos) |
-| GET | /api/turnos/:id | | Turno con sus horas, paros e indicadores |
-| POST | /api/turnos | técnico | Abre turno y genera sus horas (10 en T1, 12 en T2) |
-| PATCH | /api/registros/:id | operador, técnico | Captura o edita una hora (Motivo obligatorio bajo la meta) |
-| POST | /api/turnos/:id/modelo | técnico | Cambia el modelo desde una hora pendiente |
-| POST | /api/turnos/:id/paros | técnico | Registra un paro |
-| PATCH | /api/paros/:id/terminar | técnico | Termina un paro en curso |
-| POST | /api/turnos/:id/cerrar | técnico | Cierra el turno y congela los indicadores |
-| GET | /api/resumen | técnico, supervisor | OEE promedio por máquina y Pareto de paros |
-| GET | /api/reportes?desde&hasta&maquina | técnico, supervisor | Reporte del periodo (vistas y `fn_oee_periodo`) |
-| GET | /api/reportes/csv/:tipo | técnico, supervisor | Exporta `turnos`, `horas` o `paros` a CSV |
-| GET | /api/admin/:cat | supervisor | Catálogo completo, activos e inactivos (`maquinas`, `modelos`, `categorias`, `usuarios`) |
-| POST | /api/admin/:cat | supervisor | Alta de un registro |
-| PUT | /api/admin/:cat/:id | supervisor | Edición (en usuarios, `Password` opcional restablece la contraseña) |
-| PATCH | /api/admin/:cat/:id/activo | supervisor | Baja lógica o reactivación (`{"activo": false}`) |
 
 ## Reglas implementadas
 
