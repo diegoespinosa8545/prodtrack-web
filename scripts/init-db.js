@@ -66,12 +66,14 @@ async function turnoEjemplo({ fecha, maquina, tipo, modelo, patron, horasACaptur
 }
 
 (async () => {
-  console.log('1/3 Creando tablas (schema.sql)...');
+  console.log('1/4 Creando tablas (schema.sql)...');
   await pool.query(sql('schema.sql'));
-  console.log('2/3 Cargando catálogos y usuarios (seed.sql)...');
+  console.log('2/4 Creando vistas, funciones y disparadores (objetos.sql)...');
+  await pool.query(sql('objetos.sql'));
+  console.log('3/4 Cargando catálogos y usuarios (seed.sql)...');
   await pool.query(sql('seed.sql'));
 
-  console.log('3/3 Generando turnos de ejemplo...');
+  console.log('4/4 Generando turnos de ejemplo...');
   const id = async (q, v) => (await pool.query(q, [v])).rows[0];
   const u = async (num) => (await id(`SELECT Id_Usuario AS x FROM Usuario WHERE NumeroEmpleado = $1`, num)).x;
   const maq = async (cod) => (await id(`SELECT Id_Maquina AS x FROM Maquina WHERE Codigo = $1`, cod)).x;

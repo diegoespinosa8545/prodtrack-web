@@ -4,6 +4,7 @@
 // horas y paros del historial siguen apuntando a un registro que existe.
 const { pool } = require('./db');
 const { ErrorNegocio } = require('./turnos');
+const { hashear, validarPassword } = require('./auth');
 
 // Definición de cada catálogo: tabla, llave, columna de baja lógica y campos editables.
 // Los nombres de tabla y columna salen de aquí (nunca del usuario), así que no hay inyección SQL.
@@ -38,8 +39,8 @@ const CATALOGOS = {
       Nombre:         { tipo: 'texto', max: 100, obligatorio: true },
       Rol:            { tipo: 'opcion', opciones: ['operador', 'tecnico', 'supervisor'], obligatorio: true },
     },
-    // Prototipo: el acceso es por selector, la columna es NOT NULL y lleva un valor de relleno
-    alCrear: { PasswordHash: 'sin-password-prototipo' },
+    // La contraseña no es un campo editable normal: se recibe como Password y se guarda solo su hash
+    conPassword: true,
   },
 };
 
@@ -91,7 +92,8 @@ async function listar(nombre) {
 
 async function crear(nombre, datos) {
   const c = catalogo(nombre);
-  const fila = { ...validar(c, datos), ...(c.alCrear || {}) };
+  const fila = validar(c, datos);
+  if (c.conPassword) fila.PasswordHash = await hashear(validarPassword(datos.Password));
   const cols = Object.keys(fila);
   const r = await pool.query(
     `INSERT INTO ${c.tabla} (${cols.join(', ')}) VALUES (${cols.map((_, i) => '$' + (i + 1)).join(', ')})
@@ -103,6 +105,8 @@ async function actualizar(nombre, id, datos) {
   const c = catalogo(nombre);
   const fila = validar(c, datos);
   if (nombre === 'usuarios' && fila.Rol !== 'supervisor') await exigirOtroSupervisor(id);
+  // Al editar, la contraseña es opcional: si viene, el supervisor la restablece
+  if (c.conPassword && datos.Password) fila.PasswordHash = await hashear(validarPassword(datos.Password));
   const cols = Object.keys(fila);
   const r = await pool.query(
     `UPDATE ${c.tabla} SET ${cols.map((k, i) => `${k} = $${i + 2}`).join(', ')} WHERE ${c.id} = $1`,

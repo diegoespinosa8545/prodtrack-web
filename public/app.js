@@ -3,10 +3,11 @@
 // a partir de las respuestas de la API (/api/...).
 
 const estado = {
-  usuario: null,     // usuario elegido en la pantalla de acceso
+  usuario: null,     // usuario de la sesión (lo devuelve el servidor tras el login)
   catalogos: null,   // máquinas, modelos, tipos de turno y categorías de paro
   activos: [],       // turnos activos (lista del sidebar)
-  vista: 'tablero',  // tablero | historial | detalle | catalogos
+  vista: 'tablero',  // tablero | historial | detalle | reportes | catalogos
+  filtrosReporte: null, // últimos filtros usados en Reportes
   catalogo: 'maquinas', // pestaña abierta en Catálogos
   turnoSel: null,    // turno mostrado en el tablero
   detalleId: null,   // turno abierto desde el historial
@@ -24,7 +25,16 @@ const fechaCorta = (f) => new Date(f + 'T12:00').toLocaleDateString('es-MX', { w
 const icono = (nombre, extra = '') => `<span class="material-symbols-outlined ${extra}">${nombre}</span>`;
 
 const ROL = { operador: 'Operador', tecnico: 'Técnico', supervisor: 'Supervisor' };
-const TITULO = { tablero: 'Tablero', historial: 'Historial', detalle: 'Historial', catalogos: 'Catálogos' };
+
+// Cuentas de acceso rápido para demostración (login de un clic, uno por rol).
+// Para quitar los botones de la pantalla de acceso, deja este arreglo vacío: [].
+const ACCESO_RAPIDO = [
+  { rol: 'operador', num: 'OP-1001', icono: 'person', color: 'c-azul' },
+  { rol: 'tecnico', num: 'TE-2002', icono: 'engineering', color: 'c-naranja' },
+  { rol: 'supervisor', num: 'SU-3001', icono: 'supervisor_account', color: 'c-morado' },
+];
+const PASSWORD_DEMO = 'Prodtrack1';
+const TITULO = { tablero: 'Tablero', historial: 'Historial', detalle: 'Historial', reportes: 'Reportes', catalogos: 'Catálogos' };
 const puede = {
   capturar: () => ['operador', 'tecnico'].includes(estado.usuario.rol),
   verHistorial: () => ['tecnico', 'supervisor'].includes(estado.usuario.rol),
@@ -51,6 +61,8 @@ async function api(ruta, opciones = {}) {
     body: opciones.body ? JSON.stringify(opciones.body) : undefined,
   });
   const datos = await r.json().catch(() => ({}));
+  // Sesión vencida o cerrada: de vuelta a la pantalla de acceso
+  if (r.status === 401 && estado.usuario && ruta !== '/sesion/password') { cerrarSesion(false); }
   if (!r.ok) throw new Error(datos.error || 'Error de comunicación con el servidor');
   return datos;
 }
@@ -94,41 +106,64 @@ $('#modalForm').addEventListener('submit', async (e) => {
 });
 
 // ==================================================
-//  ACCESO (selector de usuario, sin contraseña en el prototipo)
+//  ACCESO (número de empleado + contraseña; la sesión vive en una cookie del servidor)
 // ==================================================
-async function mostrarAcceso() {
+function mostrarAcceso(mensaje = '') {
   $('#pantallaApp').classList.add('d-none');
-  const usuarios = await api('/usuarios');
-  const grupos = ['operador', 'tecnico', 'supervisor'].map((rol) => `
-    <optgroup label="${ROL[rol]}">
-      ${usuarios.filter((u) => u.rol === rol).map((u) =>
-        `<option value="${u.id_usuario}">${esc(u.nombre)} · ${esc(u.numeroempleado)}</option>`).join('')}
-    </optgroup>`).join('');
-
   const pantalla = $('#pantallaAcceso');
   pantalla.innerHTML = `
     <div class="text-center mb-3">
       <h3 class="marca mb-0">Pro(D)Track</h3>
       <small class="text-secondary">Monitor de producción hora por hora</small>
     </div>
-    <form class="card card-login" id="formAcceso">
+    <form class="card card-login" id="formAcceso" novalidate>
       <div class="card-body p-4">
         <h4 class="card-title animado">Iniciar sesión</h4>
-        <p class="text-secondary small animado">Selecciona tu usuario para continuar</p>
+        <p class="text-secondary small animado">Usa tu número de empleado y tu contraseña</p>
         <div class="mb-3 animado">
-          <label class="form-label fw-bold small" for="selUsuario">Usuario</label>
-          <select class="form-select" id="selUsuario" required>${grupos}</select>
+          <label class="form-label fw-bold small" for="numEmpleado">Número de empleado</label>
+          <input class="form-control" id="numEmpleado" name="NumeroEmpleado" placeholder="Ej. OP-1001"
+                 autocomplete="username" required maxlength="20" autofocus>
         </div>
-        <div class="d-grid animado"><button class="btn btn-primary" type="submit">Ingresar</button></div>
-        <p class="text-secondary text-center small mt-3 mb-0 animado">Prototipo: el acceso no pide contraseña</p>
+        <div class="mb-3 animado">
+          <label class="form-label fw-bold small" for="password">Contraseña</label>
+          <input class="form-control" id="password" name="Password" type="password"
+                 autocomplete="current-password" required maxlength="72">
+        </div>
+        <div class="alert alert-danger rounded-4 py-2 small ${mensaje ? '' : 'd-none'}" id="errorAcceso">${esc(mensaje)}</div>
+        <div class="d-grid animado"><button class="btn btn-primary" type="submit" id="btnIngresar">Ingresar</button></div>
+        ${ACCESO_RAPIDO.length ? `
+        <div class="acceso-rapido animado">
+          <div class="text-secondary small text-center mb-2">Cuentas de acceso rápido (demostración)</div>
+          <div class="d-flex gap-2 justify-content-center flex-wrap">
+            ${ACCESO_RAPIDO.map((c) => `
+              <button type="button" class="btn btn-pill btn-contorno ${c.color} btn-sm" data-rapido="${c.num}" title="${c.num}">
+                ${icono(c.icono)} ${ROL[c.rol]}</button>`).join('')}
+          </div>
+        </div>` : ''}
       </div>
     </form>`;
   pantalla.classList.remove('d-none');
-  $('#formAcceso').addEventListener('submit', (e) => {
+  // Acceso rápido: llena el formulario con la cuenta de demostración y lo envía
+  pantalla.querySelectorAll('[data-rapido]').forEach((b) => b.addEventListener('click', () => {
+    $('#numEmpleado').value = b.dataset.rapido;
+    $('#password').value = PASSWORD_DEMO;
+    $('#formAcceso').requestSubmit();
+  }));
+  $('#formAcceso').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const u = usuarios.find((x) => x.id_usuario == $('#selUsuario').value);
-    try { localStorage.setItem('prodtrack.usuario', JSON.stringify(u)); } catch {}
-    iniciarSesion(u);
+    if (!e.target.checkValidity()) { e.target.classList.add('was-validated'); return; }
+    $('#btnIngresar').disabled = true;
+    try {
+      const u = await api('/login', { method: 'POST', body: Object.fromEntries(new FormData(e.target).entries()) });
+      await iniciarSesion(u);
+    } catch (err) {
+      $('#errorAcceso').textContent = err.message;
+      $('#errorAcceso').classList.remove('d-none');
+      $('#password').value = ''; $('#password').focus();
+    } finally {
+      if ($('#btnIngresar')) $('#btnIngresar').disabled = false;
+    }
   });
 }
 
@@ -136,16 +171,35 @@ async function iniciarSesion(u) {
   estado.usuario = u;
   estado.catalogos = await api('/catalogos');
   $('#pantallaAcceso').classList.add('d-none');
+  $('#pantallaAcceso').innerHTML = ''; // el formulario de acceso no se queda en la página
   $('#pantallaApp').classList.remove('d-none');
   irA(u.rol === 'supervisor' ? 'historial' : 'tablero');
 }
 
-function cerrarSesion() {
-  try { localStorage.removeItem('prodtrack.usuario'); } catch {}
+// avisarServidor = false cuando la sesión ya venció (no hace falta pedir el logout)
+async function cerrarSesion(avisarServidor = true) {
+  if (avisarServidor) await api('/logout', { method: 'POST' }).catch(() => {});
   clearInterval(estado.temporizador);
   Object.assign(estado, { usuario: null, turnoSel: null, detalleId: null, detalle: null });
   bootstrap.Offcanvas.getInstance('#menuMovil')?.hide();
-  mostrarAcceso();
+  modal.hide();
+  mostrarAcceso(avisarServidor ? '' : 'Tu sesión terminó; vuelve a iniciar sesión');
+}
+
+function formPassword() {
+  abrirModal('Cambiar mi contraseña', `
+    <div class="mb-2"><label class="form-label">Contraseña actual</label>
+      <input type="password" name="Actual" class="form-control" required autocomplete="current-password"></div>
+    <div class="mb-2"><label class="form-label">Nueva contraseña</label>
+      <input type="password" name="Nueva" class="form-control" required minlength="6" maxlength="72" autocomplete="new-password">
+      <div class="invalid-feedback">Mínimo 6 caracteres.</div></div>
+    <div class="mb-2"><label class="form-label">Confirmar nueva contraseña</label>
+      <input type="password" name="Confirmar" class="form-control" required minlength="6" maxlength="72" autocomplete="new-password"></div>`,
+  async (f) => {
+    if (f.Nueva !== f.Confirmar) throw new Error('La confirmación no coincide con la nueva contraseña');
+    await api('/sesion/password', { method: 'POST', body: f });
+    aviso('Contraseña actualizada');
+  }, 'GUARDAR');
 }
 
 // ==================================================
@@ -182,6 +236,8 @@ function dibujarSidebar() {
           <div class="pildora-dato">${esc(u.nombre)}</div>
           <div class="pildora-dato">${esc(u.numeroempleado)}</div>
           <div class="pildora-dato">${ROL[u.rol]}</div>
+          <button type="button" class="btn btn-link btn-sm text-secondary p-0 mt-1" data-accion="password">
+            ${icono('key')} Cambiar contraseña</button>
         </div>
       </div>
 
@@ -199,6 +255,7 @@ function dibujarSidebar() {
         <div class="card-body py-2 px-3 d-flex flex-column gap-1">
           ${modulo('tablero', 'grid_view', 'Tablero hora × hora')}
           ${puede.verHistorial() ? modulo('historial', 'history', 'Historial y OEE') : ''}
+          ${puede.verHistorial() ? modulo('reportes', 'monitoring', 'Reportes') : ''}
           ${puede.administrar() ? modulo('catalogos', 'inventory_2', 'Catálogos') : ''}
         </div>
       </div>
@@ -228,6 +285,8 @@ function irA(vista) {
     estado.temporizador = setInterval(vistaTablero, 30000); // refresco automático
   } else if (vista === 'catalogos') {
     vistaCatalogos();
+  } else if (vista === 'reportes') {
+    vistaReportes();
   } else {
     vistaHistorial();
   }
@@ -237,6 +296,7 @@ function refrescar() {
   if (estado.vista === 'tablero') return vistaTablero();
   if (estado.vista === 'detalle') return cargarActivos().then(() => dibujarDetalle(estado.detalleId, true));
   if (estado.vista === 'catalogos') return vistaCatalogos();
+  if (estado.vista === 'reportes') return vistaReportes();
   return vistaHistorial();
 }
 
@@ -250,6 +310,7 @@ document.addEventListener('click', async (e) => {
     case 'vista': irA(el.dataset.vista); break;
     case 'turno': estado.turnoSel = Number(el.dataset.id); irA('tablero'); break;
     case 'salir': cerrarSesion(); break;
+    case 'password': bootstrap.Offcanvas.getInstance('#menuMovil')?.hide(); formPassword(); break;
     case 'abrir': bootstrap.Offcanvas.getInstance('#menuMovil')?.hide(); formAbrirTurno(); break;
     case 'capturar': formCapturar(d.registros.find((r) => r.id_registro == el.dataset.id)); break;
     case 'paro': formParo(d); break;
@@ -260,10 +321,11 @@ document.addEventListener('click', async (e) => {
       catch (err) { aviso(err.message, 'danger'); }
       break;
     case 'ver-turno':
+      estado.origen = estado.vista; // para regresar a Historial o a Reportes
       estado.vista = 'detalle'; estado.detalleId = Number(el.dataset.id);
       dibujarSidebar(); dibujarDetalle(estado.detalleId, true); $('#contenido').scrollTop = 0;
       break;
-    case 'volver': irA('historial'); break;
+    case 'volver': irA(estado.origen === 'reportes' ? 'reportes' : 'historial'); break;
     case 'cat-tab': estado.catalogo = el.dataset.cat; vistaCatalogos(); break;
     case 'cat-nuevo': formCatalogo(estado.catalogo, null); break;
     case 'cat-editar': formCatalogo(estado.catalogo, estado.filasCatalogo.find((x) => x.id == el.dataset.id)); break;
@@ -346,7 +408,7 @@ async function dibujarDetalle(id, desdeHistorial = false) {
     </tr>`).join('') || '<tr><td colspan="2" class="text-center text-secondary small">Sin paros registrados</td></tr>';
 
   $('#contenido').innerHTML = `
-    ${desdeHistorial ? `<button class="btn btn-link px-0 mb-2 text-decoration-none" data-accion="volver">${icono('arrow_back')} Volver al historial</button>` : ''}
+    ${desdeHistorial ? `<button class="btn btn-link px-0 mb-2 text-decoration-none" data-accion="volver">${icono('arrow_back')} Volver ${estado.origen === 'reportes' ? 'a reportes' : 'al historial'}</button>` : ''}
 
     <div class="card card-pt shadow-sm mb-3">
       <div class="card-body d-flex flex-wrap gap-3 justify-content-between align-items-center">
@@ -438,7 +500,7 @@ async function formAbrirTurno() {
         ${opciones(usuarios.filter((u) => u.rol === 'operador'), 'id_usuario', (u) => u.nombre)}</select></div>
     <div class="form-text">Se crean las horas del turno; la meta de cada hora es el UPH estándar del modelo (la mitad en la hora de 30 min).</div>`,
   async (f) => {
-    const r = await api('/turnos', { method: 'POST', body: { ...f, Id_Tecnico: estado.usuario.id_usuario } });
+    const r = await api('/turnos', { method: 'POST', body: f });
     estado.turnoSel = r.Id_Turno; aviso('Turno abierto'); irA('tablero');
   }, 'ABRIR');
 }
@@ -457,7 +519,7 @@ function formCapturar(r) {
     <div class="mb-2"><label class="form-label">Contramedida</label>
       <input name="Contramedida" maxlength="300" class="form-control" value="${esc(r.contramedida || '')}"></div>`,
   async (f) => {
-    await api('/registros/' + r.id_registro, { method: 'PATCH', body: { ...f, Id_Usuario: estado.usuario.id_usuario } });
+    await api('/registros/' + r.id_registro, { method: 'PATCH', body: f });
     aviso(`Hora ${r.numerohora} guardada`); refrescar();
   }, 'GUARDAR');
   setTimeout(() => $('[name=UphReal]')?.focus(), 400);
@@ -491,7 +553,7 @@ function formParo({ turno, registros }) {
       ${dentro ? '' : 'El turno no está transcurriendo ahora, así que el paro necesita hora de fin.'}</div>
     <div class="mb-2"><label class="form-label">Descripción</label><input name="Descripcion" maxlength="300" class="form-control"></div>`,
   async (f) => {
-    await api(`/turnos/${idTurno}/paros`, { method: 'POST', body: { ...f, Id_Usuario: estado.usuario.id_usuario } });
+    await api(`/turnos/${idTurno}/paros`, { method: 'POST', body: f });
     aviso('Paro registrado'); refrescar();
   }, 'REGISTRAR');
 }
@@ -600,6 +662,138 @@ async function vistaHistorial() {
 }
 
 // ==================================================
+//  REPORTES (versión final · técnico y supervisor)
+//  Todo sale de las vistas v_turno_resumen, v_paro_detalle, v_cumplimiento_hora
+//  y de la función fn_oee_periodo (db/objetos.sql)
+// ==================================================
+async function vistaReportes() {
+  const f = estado.filtrosReporte || {};
+  const qs = new URLSearchParams(Object.entries(f).filter(([, v]) => v)).toString();
+  let d;
+  try { [d] = await Promise.all([api('/reportes' + (qs ? '?' + qs : '')), cargarActivos()]); }
+  catch (e) { aviso(e.message, 'danger'); estado.filtrosReporte = null; return; }
+  const { filtros: fi, totales: t } = d;
+  const consulta = new URLSearchParams({ desde: fi.desde, hasta: fi.hasta, ...(fi.maquina ? { maquina: fi.maquina } : {}) }).toString();
+
+  const kpi = (etiqueta, valor, clase = '') => `
+    <div class="col-6 col-lg"><div class="card kpi h-100"><div class="card-body py-2 px-3">
+      <div class="etiqueta">${etiqueta}</div><div class="valor ${clase}">${valor}</div></div></div></div>`;
+  const pctHoras = (n) => (t.horasCapturadas ? Math.round((n / t.horasCapturadas) * 100) + ' %' : '—');
+  const vacio = (cols, texto = 'Sin datos en este periodo') => `<tr><td colspan="${cols}" class="text-center text-secondary small">${texto}</td></tr>`;
+
+  const porMaquina = d.porMaquina.map((m) => `
+    <tr>
+      <th scope="row"><span class="etiqueta-maquina" style="${colorMaquina(m.id_maquina)}">${esc(m.maquina)}</span></th>
+      <td class="text-center">${m.turnos}</td>
+      <td class="text-end">${m.piezas} <span class="text-secondary small">/ ${m.meta}</span></td>
+      <td class="text-end">${pct(m.cumplimiento)}</td>
+      <td>${m.oee !== null ? `<span class="badge rounded-pill text-bg-${colorOEE(m.oee)}">${pct(m.oee)}</span>` : '—'}</td>
+      <td>${pct(m.disponibilidad)}</td><td>${pct(m.rendimiento)}</td><td>${pct(m.calidad)}</td>
+    </tr>`).join('') || vacio(8);
+
+  const maxMin = Math.max(1, ...d.paros.map((p) => p.minutos));
+  const paros = d.paros.map((p) => `
+    <div class="mb-2">
+      <div class="d-flex justify-content-between small">
+        <span>${esc(p.categoria)} ${p.planeado ? '<span class="text-secondary">(planeado)</span>' : ''}</span>
+        <span class="text-secondary">${p.minutos} min · ${p.paros} ${p.paros === 1 ? 'paro' : 'paros'}</span>
+      </div>
+      <div class="progress barra-pareto"><div class="progress-bar rounded-pill ${p.planeado ? 'bg-info' : 'bg-danger'}" style="width:${(p.minutos / maxMin) * 100}%"></div></div>
+    </div>`).join('') || '<div class="text-secondary small">Sin paros en este periodo.</div>';
+
+  const motivos = d.motivos.map((m) => `
+    <tr><td>${esc(m.motivo)}</td><td class="text-center">${m.veces}</td><td class="text-end">${m.piezasperdidas}</td></tr>`).join('')
+    || vacio(3, 'Ninguna hora quedó debajo de la meta');
+
+  const turnos = d.turnos.map((x) => `
+    <tr class="clicable" data-accion="ver-turno" data-id="${x.id_turno}" title="Ver tablero del turno">
+      <th scope="row">${fechaCorta(x.fecha)}</th><td>${esc(x.tipoturno)}</td>
+      <td><span class="etiqueta-maquina" style="${colorMaquina(x.id_maquina)}">${esc(x.maquina)}</span></td>
+      <td class="text-end">${x.piezas} <span class="text-secondary small">/ ${x.meta}</span></td>
+      <td class="text-end">${pct(x.cumplimiento)}</td>
+      <td class="text-center">${x.horas_rojas ? `<span class="badge rounded-pill text-bg-danger">${x.horas_rojas}</span>` : '0'}</td>
+      <td class="text-end">${x.min_paro_no_planeado} min</td>
+      <td>${x.oee !== null ? `<span class="badge rounded-pill text-bg-${colorOEE(x.oee)}">${pct(x.oee)}</span>`
+        : '<span class="badge rounded-pill text-bg-success">Activo</span>'}</td>
+    </tr>`).join('') || vacio(8);
+
+  const exportar = (tipo, texto) =>
+    `<a class="btn btn-pill btn-contorno c-azul btn-sm" href="/api/reportes/csv/${tipo}?${consulta}" download>${icono('download')} ${texto}</a>`;
+
+  $('#contenido').innerHTML = `
+    <form class="card card-pt shadow-sm mb-3" id="formReporte" novalidate>
+      <div class="card-body row g-2 align-items-end">
+        <div class="col-6 col-md-3"><label class="form-label small fw-bold">Desde</label>
+          <input type="date" name="desde" class="form-control" value="${fi.desde}" required></div>
+        <div class="col-6 col-md-3"><label class="form-label small fw-bold">Hasta</label>
+          <input type="date" name="hasta" class="form-control" value="${fi.hasta}" required></div>
+        <div class="col-12 col-md-3"><label class="form-label small fw-bold">Máquina</label>
+          <select name="maquina" class="form-select"><option value="">Todas</option>
+            ${opciones(estado.catalogos.maquinas, 'id_maquina', (m) => `${m.codigo} · ${m.nombre}`, fi.maquina)}</select></div>
+        <div class="col-12 col-md-3 d-grid"><button class="btn btn-pill btn-aceptar" type="submit">${icono('filter_alt')} <span>APLICAR</span></button></div>
+      </div>
+    </form>
+
+    <div class="row g-2 mb-3">
+      ${kpi('OEE promedio', pct(t.oee), 'text-' + colorOEE(t.oee))}
+      ${kpi('Turnos cerrados', `${t.cerrados} <span class="fs-6 text-secondary fw-normal">de ${t.turnos}</span>`)}
+      ${kpi('Piezas / meta', `${t.piezas} <span class="fs-6 text-secondary fw-normal">/ ${t.meta}</span>`)}
+      ${kpi('Horas en verde', pctHoras(t.horasVerde), 'text-success')}
+      ${kpi('Horas en rojo', pctHoras(t.horasRoja), 'text-danger')}
+    </div>
+
+    <div class="row g-3 mb-3">
+      <div class="col-xl-7"><div class="card card-pt shadow-sm h-100">
+        <div class="card-header encabezado-pildora">OEE del periodo por máquina</div>
+        <div class="card-body pt-1 px-3 px-md-4"><div class="table-responsive">
+          <table class="table tabla-pt text-nowrap">
+            <thead><tr><th>Máquina</th><th class="text-center">Turnos</th><th class="text-end">Piezas / meta</th>
+              <th class="text-end">Cumpl.</th><th>OEE</th><th>Disp.</th><th>Rend.</th><th>Calidad</th></tr></thead>
+            <tbody>${porMaquina}</tbody>
+          </table>
+        </div><p class="small text-secondary mb-0">Solo turnos cerrados (indicadores congelados al cierre).</p></div>
+      </div></div>
+      <div class="col-xl-5"><div class="card card-pt shadow-sm h-100">
+        <div class="card-header encabezado-pildora">Paros del periodo (minutos)</div>
+        <div class="card-body px-4">${paros}</div>
+      </div></div>
+    </div>
+
+    <div class="card card-pt shadow-sm mb-3">
+      <div class="card-header encabezado-pildora">Motivos más frecuentes en horas debajo de la meta</div>
+      <div class="card-body pt-1 px-3 px-md-4"><div class="table-responsive">
+        <table class="table tabla-pt">
+          <thead><tr><th>Motivo</th><th class="text-center">Horas</th><th class="text-end">Piezas perdidas</th></tr></thead>
+          <tbody>${motivos}</tbody>
+        </table>
+      </div></div>
+    </div>
+
+    <div class="card card-pt shadow-sm">
+      <div class="card-header encabezado-pildora">Turnos del periodo</div>
+      <div class="card-body pt-2 px-3 px-md-4">
+        <div class="d-flex flex-wrap gap-2 justify-content-end mb-1">
+          ${exportar('turnos', 'Turnos CSV')} ${exportar('horas', 'Horas CSV')} ${exportar('paros', 'Paros CSV')}
+        </div>
+        <div class="table-responsive">
+          <table class="table tabla-pt">
+            <thead><tr><th>Fecha</th><th>Turno</th><th>Máquina</th><th class="text-end">Piezas / meta</th>
+              <th class="text-end">Cumpl.</th><th class="text-center">Horas en rojo</th><th class="text-end">Paro no plan.</th><th>OEE</th></tr></thead>
+            <tbody>${turnos}</tbody>
+          </table>
+        </div>
+      </div>
+    </div>`;
+
+  $('#formReporte').addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (!e.target.checkValidity()) { e.target.classList.add('was-validated'); return; }
+    estado.filtrosReporte = Object.fromEntries(new FormData(e.target).entries());
+    vistaReportes();
+  });
+}
+
+// ==================================================
 //  CATÁLOGOS (segundo avance · solo supervisor)
 //  Alta, edición y baja lógica de máquinas, modelos, categorías de paro y usuarios
 // ==================================================
@@ -641,6 +835,8 @@ const CAT = {
       { n: 'NumeroEmpleado', k: 'numeroempleado', et: 'Número de empleado', attr: 'required maxlength="20" pattern="[A-Za-z]{2}-[0-9]{3,6}"', ayuda: 'Formato XX-0000. Ej. OP-1003' },
       { n: 'Nombre', k: 'nombre', et: 'Nombre completo', attr: 'required maxlength="100" minlength="3"' },
       { n: 'Rol', k: 'rol', et: 'Rol', tipo: 'select', opciones: Object.entries(ROL) },
+      // Obligatoria al dar de alta; al editar, vacía = se conserva la actual
+      { n: 'Password', et: 'Contraseña', tipo: 'password' },
     ],
   },
 };
@@ -710,6 +906,13 @@ function formCatalogo(cat, fila) {
         <input class="form-check-input" type="checkbox" role="switch" name="${c.n}" id="f_${c.n}" ${v ? 'checked' : ''}>
         <label class="form-check-label" for="f_${c.n}">${c.et}</label></div>`;
     }
+    if (c.tipo === 'password') {
+      return `<div class="mb-2"><label class="form-label">${fila ? 'Restablecer contraseña' : c.et}</label>
+        <input type="password" name="${c.n}" class="form-control" autocomplete="new-password"
+               minlength="6" maxlength="72" ${fila ? '' : 'required'}>
+        <div class="invalid-feedback">Mínimo 6 caracteres.</div>
+        <div class="form-text">${fila ? 'Déjala vacía para no cambiarla.' : 'Mínimo 6 caracteres; el usuario puede cambiarla después.'}</div></div>`;
+    }
     if (c.tipo === 'select') {
       return `<div class="mb-2"><label class="form-label">${c.et}</label>
         <select name="${c.n}" class="form-select" required>${c.opciones.map(([val, txt]) =>
@@ -740,11 +943,11 @@ async function cambiarActivo(cat, id, activar) {
 }
 
 // ---------- Arranque ----------
+// Si la cookie de sesión sigue vigente, se entra directo; si no, pantalla de acceso
 (async () => {
-  let guardado = null;
-  try { guardado = JSON.parse(localStorage.getItem('prodtrack.usuario')); } catch {}
   try {
-    if (guardado) await iniciarSesion(guardado); else await mostrarAcceso();
+    const r = await fetch('/api/sesion');
+    if (r.ok) await iniciarSesion(await r.json()); else mostrarAcceso();
   } catch (e) {
     $('#pantallaAcceso').classList.remove('d-none');
     $('#pantallaAcceso').innerHTML = `<div class="alert alert-danger rounded-4">No se pudo conectar con el servidor: ${esc(e.message)}</div>`;

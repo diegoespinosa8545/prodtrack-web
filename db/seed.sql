@@ -1,12 +1,13 @@
 -- Pro(D)Track · Catálogos y usuarios de ejemplo (ejecutar después de schema.sql)
--- Prototipo: el acceso es por selector de usuario, por eso PasswordHash lleva un valor de relleno.
+-- Contraseña de demostración de todos los usuarios: Prodtrack1
+-- PasswordHash guarda solo el hash bcrypt (costo 10), nunca la contraseña en texto.
 
 INSERT INTO Usuario (NumeroEmpleado, Nombre, PasswordHash, Rol) VALUES
-  ('OP-1001', 'Laura Méndez',     'sin-password-prototipo', 'operador'),
-  ('OP-1002', 'Carlos Ruiz',      'sin-password-prototipo', 'operador'),
-  ('TE-2001', 'Jorge Ramírez',    'sin-password-prototipo', 'tecnico'),
-  ('TE-2002', 'Ana Torres',       'sin-password-prototipo', 'tecnico'),
-  ('SU-3001', 'Patricia Gómez',   'sin-password-prototipo', 'supervisor');
+  ('OP-1001', 'Laura Méndez',     '$2b$10$8tHxLkJG3VU7rliICjihhupiNlq1UUYqUVMmQwDVm1z/wEIOBr3uC', 'operador'),
+  ('OP-1002', 'Carlos Ruiz',      '$2b$10$8tHxLkJG3VU7rliICjihhupiNlq1UUYqUVMmQwDVm1z/wEIOBr3uC', 'operador'),
+  ('TE-2001', 'Jorge Ramírez',    '$2b$10$8tHxLkJG3VU7rliICjihhupiNlq1UUYqUVMmQwDVm1z/wEIOBr3uC', 'tecnico'),
+  ('TE-2002', 'Ana Torres',       '$2b$10$8tHxLkJG3VU7rliICjihhupiNlq1UUYqUVMmQwDVm1z/wEIOBr3uC', 'tecnico'),
+  ('SU-3001', 'Patricia Gómez',   '$2b$10$8tHxLkJG3VU7rliICjihhupiNlq1UUYqUVMmQwDVm1z/wEIOBr3uC', 'supervisor');
 
 INSERT INTO Maquina (Codigo, Nombre, Area) VALUES
   ('INY-01', 'Inyectora Engel 200T', 'Moldeo'),

@@ -3,6 +3,8 @@ const express = require('express');
 const { pool } = require('./db');
 const T = require('./turnos');
 const C = require('./catalogos');
+const A = require('./auth');
+const R = require('./reportes');
 
 // Mensaje específico para las restricciones con nombre conocido (PostgreSQL las nombra tabla_columna_key/check)
 const MENSAJE_RESTRICCION = {
@@ -16,7 +18,22 @@ const MENSAJE_RESTRICCION = {
 };
 
 const router = express.Router();
-const h = (fn) => (req, res, next) => fn(req, res).catch(next);
+const h = (fn) => (req, res, next) => Promise.resolve(fn(req, res)).catch(next);
+
+// ---------- Sesión (versión final) ----------
+// Todas las rutas leen la cookie de sesión; las que la necesitan usan A.exigir(rol...)
+router.use(A.cargarSesion);
+router.post('/login', h(A.login));
+router.post('/logout', h(A.logout));
+router.get('/sesion', A.exigir(), (req, res) => res.json(req.usuario));
+router.post('/sesion/password', A.exigir(), h(A.cambiarPropia));
+
+// De aquí en adelante todo requiere sesión
+router.use(A.exigir());
+const TEC = A.exigir('tecnico');
+const CAPTURA = A.exigir('operador', 'tecnico');
+const CONSULTA = A.exigir('tecnico', 'supervisor');
+const SUP = A.exigir('supervisor');
 
 // ---------- Catálogos ----------
 router.get('/usuarios', h(async (req, res) => {
@@ -37,36 +54,53 @@ router.get('/catalogos', h(async (req, res) => {
 }));
 
 // ---------- Turnos ----------
-router.get('/turnos', h(async (req, res) => res.json(await T.listarTurnos(req.query.estado))));
+router.get('/turnos', h(async (req, res) => {
+  // El operador solo ve los turnos activos (no tiene acceso al historial)
+  const estado = req.usuario.rol === 'operador' ? 'activo' : req.query.estado;
+  res.json(await T.listarTurnos(estado));
+}));
 router.get('/turnos/:id', h(async (req, res) => res.json(await T.obtenerTurno(req.params.id))));
-router.post('/turnos', h(async (req, res) => {
-  const id = await T.abrirTurno(req.body);
+router.post('/turnos', TEC, h(async (req, res) => {
+  // El técnico que abre el turno es el de la sesión, no uno que mande el navegador
+  const id = await T.abrirTurno({ ...req.body, AbiertoEn: undefined, Id_Tecnico: req.usuario.id_usuario });
   res.status(201).json({ Id_Turno: id });
 }));
-router.post('/turnos/:id/modelo', h(async (req, res) => {
+router.post('/turnos/:id/modelo', TEC, h(async (req, res) => {
   const n = await T.cambiarModelo(req.params.id, req.body);
   res.json({ horasActualizadas: n });
 }));
-router.post('/turnos/:id/paros', h(async (req, res) => {
-  const id = await T.registrarParo(req.params.id, req.body);
+router.post('/turnos/:id/paros', TEC, h(async (req, res) => {
+  const id = await T.registrarParo(req.params.id, { ...req.body, Id_Usuario: req.usuario.id_usuario });
   res.status(201).json({ Id_Paro: id });
 }));
-router.post('/turnos/:id/cerrar', h(async (req, res) => res.json(await T.cerrarTurno(req.params.id, req.body))));
+// AbiertoEn/CerradoEn solo los fija el script de datos de ejemplo; desde la API siempre es la hora actual
+router.post('/turnos/:id/cerrar', TEC, h(async (req, res) =>
+  res.json(await T.cerrarTurno(req.params.id, { Observaciones: req.body.Observaciones }))));
 
 // ---------- Horas y paros ----------
-router.patch('/registros/:id', h(async (req, res) => {
-  const idTurno = await T.capturarHora(req.params.id, req.body);
+router.patch('/registros/:id', CAPTURA, h(async (req, res) => {
+  const idTurno = await T.capturarHora(req.params.id, { ...req.body, Id_Usuario: req.usuario.id_usuario });
   res.json({ Id_Turno: idTurno });
 }));
-router.patch('/paros/:id/terminar', h(async (req, res) => {
+router.patch('/paros/:id/terminar', TEC, h(async (req, res) => {
   const idTurno = await T.terminarParo(req.params.id);
   res.json({ Id_Turno: idTurno });
 }));
 
-router.get('/resumen', h(async (req, res) => res.json(await T.resumen())));
+router.get('/resumen', CONSULTA, h(async (req, res) => res.json(await T.resumen())));
+
+// ---------- Reportes (versión final): se apoyan en las vistas y funciones de db/objetos.sql ----------
+router.get('/reportes', CONSULTA, h(async (req, res) => res.json(await R.reporte(req.query))));
+router.get('/reportes/csv/:tipo', CONSULTA, h(async (req, res) => {
+  const { nombre, csv } = await R.csv(req.params.tipo, req.query);
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="${nombre}"`);
+  res.send('\uFEFF' + csv); // BOM: Excel abre los acentos correctamente
+}));
 
 // ---------- Administración de catálogos (segundo avance) ----------
 // :cat = maquinas | modelos | categorias | usuarios
+router.use('/admin', SUP);
 router.get('/admin/:cat', h(async (req, res) => res.json(await C.listar(req.params.cat))));
 router.post('/admin/:cat', h(async (req, res) => {
   res.status(201).json({ id: await C.crear(req.params.cat, req.body) });
@@ -84,6 +118,8 @@ router.patch('/admin/:cat/:id/activo', h(async (req, res) => {
 // Las restricciones de la base (CHECK, UNIQUE, FK) también se traducen a mensajes legibles
 router.use((err, req, res, next) => {
   if (err instanceof T.ErrorNegocio) return res.status(err.status).json({ error: err.message });
+  // Disparadores de la base (RAISE EXCEPTION en db/objetos.sql): su mensaje ya es legible
+  if (err.code === 'P0001') return res.status(400).json({ error: err.message });
   if (MENSAJE_RESTRICCION[err.constraint]) {
     return res.status(400).json({ error: MENSAJE_RESTRICCION[err.constraint], detalle: err.constraint });
   }
